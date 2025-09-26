@@ -1,6 +1,6 @@
 # Crypto Market MCP Server
 
-바이낸스 API를 활용하여 실시간 암호화폐 시장 정보를 제공하는 MCP(Model Context Protocol) 서버입니다.
+CoinGecko API를 활용하여 실시간 암호화폐 시장 정보를 제공하는 MCP(Model Context Protocol) 서버입니다.
 
 ## 🚀 주요 기능
 
@@ -36,8 +36,8 @@
 
 - **언어**: Python 3.8+
 - **프레임워크**: FastMCP
-- **주요 API**: Binance Public API (무료, 가입 불요)
-- **의존성**: requests, fastmcp
+- **주요 API**: CoinGecko API (무료, 가입 불요, 한국 접근 가능)
+- **의존성**: requests, fastmcp, yfinance
 
 ## 🛠️ 설치 및 실행
 
@@ -285,13 +285,15 @@ result = get_coin_dominance()
 
 ## 🔧 API 정보
 
-### 바이낸스 API
-- **기본 URL**: https://api.binance.com/api/v3
+### CoinGecko API
+- **기본 URL**: https://api.coingecko.com/api/v3
 - **엔드포인트**: 
-  - `/ticker/price` - 특정 코인 가격 조회
-  - `/ticker/24hr` - 24시간 통계 정보
-- **Rate Limit**: 초당 10회 요청 제한
+  - `/simple/price` - 단일 코인 가격 조회
+  - `/coins/markets` - 시장 데이터 조회
+  - `/global` - 글로벌 시장 데이터
+- **Rate Limit**: 분당 30회 요청 제한 (무료)
 - **인증**: 불필요 (Public API)
+- **한국 접근**: ✅ 차단 없음
 
 ### 업비트 API
 - **기본 URL**: https://api.upbit.com/v1
@@ -310,7 +312,7 @@ result = get_coin_dominance()
 - **데이터 범위**: 현재 + 과거 30일 데이터
 
 ### 응답 시간
-- 바이낸스 API: 3초 이내 타임아웃
+- CoinGecko API: 10초 이내 타임아웃
 - 업비트 API: 5초 이내 타임아웃
 - 환율 API: 5초 이내 타임아웃
 - 공포&탐욕 지수 API: 5초 이내 타임아웃

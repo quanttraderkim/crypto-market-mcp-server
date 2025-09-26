@@ -12,22 +12,73 @@ from fastmcp import FastMCP
 # FastMCP 서버 초기화
 mcp = FastMCP("Crypto Market MCP Server")
 
-# 바이낸스 API 기본 설정
-BINANCE_BASE_URL = "https://api.binance.com/api/v3"
+# CoinGecko API 기본 설정
+COINGECKO_BASE_URL = "https://api.coingecko.com/api/v3"
 USD_TO_KRW_RATE = 1340  # 고정 환율 (원/달러)
 
-# 업비트와 바이낸스에서 모두 거래되는 코인들
+# CoinGecko 심볼 매핑 테이블
+COINGECKO_SYMBOL_MAPPING = {
+    "BTC": "bitcoin",
+    "ETH": "ethereum",
+    "XRP": "ripple",
+    "ADA": "cardano",
+    "DOT": "polkadot",
+    "LINK": "chainlink",
+    "LTC": "litecoin",
+    "BCH": "bitcoin-cash",
+    "EOS": "eos",
+    "TRX": "tron",
+    "BNB": "binancecoin",
+    "SOL": "solana",
+    "DOGE": "dogecoin",
+    "MATIC": "matic-network",
+    "AVAX": "avalanche-2",
+    "ATOM": "cosmos",
+    "NEAR": "near",
+    "ALGO": "algorand",
+    "VET": "vechain",
+    "ICP": "internet-computer",
+    "FTM": "fantom",
+    "MANA": "decentraland",
+    "SAND": "the-sandbox",
+    "AXS": "axie-infinity",
+    "CHZ": "chiliz",
+    "ENJ": "enjincoin",
+    "BAT": "basic-attention-token",
+    "ZEC": "zcash",
+    "DASH": "dash",
+    "XMR": "monero",
+    "ETC": "ethereum-classic",
+    "XTZ": "tezos",
+    "FIL": "filecoin",
+    "AAVE": "aave",
+    "UNI": "uniswap",
+    "SUSHI": "sushi",
+    "COMP": "compound-governance-token",
+    "MKR": "maker",
+    "YFI": "yearn-finance",
+    "SNX": "havven",
+    "CRV": "curve-dao-token",
+    "1INCH": "1inch",
+    "CAKE": "pancakeswap-token",
+    "SHIB": "shiba-inu"
+}
+
+# 업비트와 CoinGecko에서 모두 거래되는 코인들
 SUPPORTED_COINS = {
-    "BTC": {"upbit": "KRW-BTC", "binance": "BTCUSDT"},
-    "ETH": {"upbit": "KRW-ETH", "binance": "ETHUSDT"},
-    "XRP": {"upbit": "KRW-XRP", "binance": "XRPUSDT"},
-    "ADA": {"upbit": "KRW-ADA", "binance": "ADAUSDT"},
-    "DOT": {"upbit": "KRW-DOT", "binance": "DOTUSDT"},
-    "LINK": {"upbit": "KRW-LINK", "binance": "LINKUSDT"},
-    "LTC": {"upbit": "KRW-LTC", "binance": "LTCUSDT"},
-    "BCH": {"upbit": "KRW-BCH", "binance": "BCHUSDT"},
-    "EOS": {"upbit": "KRW-EOS", "binance": "EOSUSDT"},
-    "TRX": {"upbit": "KRW-TRX", "binance": "TRXUSDT"}
+    "BTC": {"upbit": "KRW-BTC", "coingecko": "bitcoin"},
+    "ETH": {"upbit": "KRW-ETH", "coingecko": "ethereum"},
+    "XRP": {"upbit": "KRW-XRP", "coingecko": "ripple"},
+    "ADA": {"upbit": "KRW-ADA", "coingecko": "cardano"},
+    "DOT": {"upbit": "KRW-DOT", "coingecko": "polkadot"},
+    "LINK": {"upbit": "KRW-LINK", "coingecko": "chainlink"},
+    "LTC": {"upbit": "KRW-LTC", "coingecko": "litecoin"},
+    "BCH": {"upbit": "KRW-BCH", "coingecko": "bitcoin-cash"},
+    "EOS": {"upbit": "KRW-EOS", "coingecko": "eos"},
+    "TRX": {"upbit": "KRW-TRX", "coingecko": "tron"},
+    "BNB": {"upbit": "KRW-BNB", "coingecko": "binancecoin"},
+    "SOL": {"upbit": "KRW-SOL", "coingecko": "solana"},
+    "DOGE": {"upbit": "KRW-DOGE", "coingecko": "dogecoin"}
 }
 
 # API 요청 헤더 설정
@@ -36,44 +87,54 @@ HEADERS = {
     "Accept": "application/json"
 }
 
-def get_binance_price(symbol: str) -> Dict[str, Any]:
-    """
-    바이낸스 API에서 특정 심볼의 가격 정보를 조회합니다.
+def get_coingecko_price(symbol: str) -> Dict[str, Any]:
+    """CoinGecko에서 특정 코인의 현재 가격을 조회합니다.
     
     Args:
-        symbol: 암호화폐 심볼 (예: BTCUSDT, ETHUSDT)
+        symbol: 코인 심볼 (예: BTC, ETH)
     
     Returns:
-        dict: 바이낸스 API 응답 데이터
+        dict: 가격 정보 또는 None (실패시)
     
     Raises:
-        requests.RequestException: API 요청 실패시
-        ValueError: 잘못된 심볼 형식시
+        ValueError: 잘못된 심볼
+        requests.RequestException: API 요청 실패
     """
-    # 심볼 형식 검증 (USDT로 끝나야 함)
-    if not symbol.upper().endswith('USDT'):
-        raise ValueError(f"잘못된 심볼 형식입니다. '{symbol}'는 USDT로 끝나야 합니다.")
-    
-    # API 엔드포인트 구성
-    url = f"{BINANCE_BASE_URL}/ticker/price"
-    params = {"symbol": symbol.upper()}
-    
     try:
-        # API 요청 (타임아웃 3초 설정)
-        response = requests.get(url, params=params, headers=HEADERS, timeout=3)
-        response.raise_for_status()  # HTTP 에러 발생시 예외 처리
+        # 심볼을 CoinGecko ID로 변환
+        coin_id = COINGECKO_SYMBOL_MAPPING.get(symbol.upper())
+        if not coin_id:
+            raise ValueError(f"지원하지 않는 코인 심볼: {symbol}")
         
-        return response.json()
+        url = f"{COINGECKO_BASE_URL}/simple/price"
+        params = {
+            'ids': coin_id,
+            'vs_currencies': 'usd,krw',
+            'include_24hr_change': 'true'
+        }
+        
+        response = requests.get(url, params=params, headers=HEADERS, timeout=10)
+        response.raise_for_status()
+        
+        data = response.json()
+        coin_data = data.get(coin_id, {})
+        
+        return {
+            "symbol": symbol.upper(),
+            "price_usd": coin_data.get("usd", 0),
+            "price_krw": coin_data.get("krw", 0),
+            "change_24h": coin_data.get("usd_24h_change", 0),
+            "timestamp": datetime.utcnow().strftime("%Y-%m-%dT%H:%M:%SZ")
+        }
         
     except requests.exceptions.Timeout:
-        raise requests.RequestException("API 요청 시간이 초과되었습니다. (3초)")
+        raise requests.RequestException("CoinGecko API 요청 시간이 초과되었습니다. (10초)")
     except requests.exceptions.ConnectionError:
-        raise requests.RequestException("바이낸스 API에 연결할 수 없습니다.")
+        raise requests.RequestException("CoinGecko API에 연결할 수 없습니다.")
     except requests.exceptions.HTTPError as e:
         if e.response.status_code == 400:
-            raise ValueError(f"존재하지 않는 심볼입니다: {symbol}")
-        else:
-            raise requests.RequestException(f"API 오류 발생: {e.response.status_code}")
+            raise ValueError(f"잘못된 코인 심볼: {symbol}")
+        raise requests.RequestException(f"CoinGecko API 오류 발생: {e.response.status_code}")
 
 def get_usd_krw_rate() -> tuple:
     """실시간 USD/KRW 환율을 조회합니다 (2단계 시도)
@@ -152,19 +213,6 @@ def classify_fear_greed(value: int) -> tuple:
     else:
         return "극도의 탐욕", "매우 위험한 수준입니다. 매도를 고려해보세요"
 
-def calculate_dominance(btc_volume: float, eth_volume: float, total_volume: float) -> dict:
-    """거래량 기반으로 도미넌스를 추정 계산합니다"""
-    # 거래량을 시가총액 비율로 근사 추정
-    btc_dominance = (btc_volume / total_volume) * 100 * 1.2  # BTC 가중치 적용
-    eth_dominance = (eth_volume / total_volume) * 100 * 0.8  # ETH 가중치 적용
-    others = 100 - btc_dominance - eth_dominance
-    
-    return {
-        "btc": min(btc_dominance, 70),  # 최대 70%로 제한
-        "eth": min(eth_dominance, 25),  # 최대 25%로 제한
-        "others": max(others, 5)        # 최소 5% 보장
-    }
-
 def analyze_market_phase(btc_dominance: float) -> tuple:
     """BTC 도미넌스 기반 시장 단계 분석"""
     if btc_dominance > 50:
@@ -190,32 +238,61 @@ def get_upbit_prices(symbols: list) -> dict:
         print(f"업비트 API 오류: {e}")
         return None
 
-def get_binance_24hr_stats() -> Dict[str, Any]:
-    """
-    바이낸스 API에서 모든 코인의 24시간 통계 정보를 조회합니다.
+def get_coingecko_market_data() -> Dict[str, Any]:
+    """CoinGecko API에서 시장 데이터를 조회합니다.
     
     Returns:
-        dict: 바이낸스 API 응답 데이터 (리스트 형태)
+        dict: CoinGecko API 응답 데이터 (리스트 형태)
     
     Raises:
         requests.RequestException: API 요청 실패시
     """
-    # API 엔드포인트 구성
-    url = f"{BINANCE_BASE_URL}/ticker/24hr"
-    
     try:
-        # API 요청 (타임아웃 5초 설정 - 더 많은 데이터 처리)
-        response = requests.get(url, headers=HEADERS, timeout=5)
-        response.raise_for_status()  # HTTP 에러 발생시 예외 처리
+        url = f"{COINGECKO_BASE_URL}/coins/markets"
+        params = {
+            'vs_currency': 'usd',
+            'order': 'market_cap_desc',
+            'per_page': 100,
+            'page': 1,
+            'sparkline': 'false',
+            'price_change_percentage': '24h'
+        }
+        
+        response = requests.get(url, params=params, headers=HEADERS, timeout=10)
+        response.raise_for_status()
         
         return response.json()
         
     except requests.exceptions.Timeout:
-        raise requests.RequestException("API 요청 시간이 초과되었습니다. (5초)")
+        raise requests.RequestException("CoinGecko API 요청 시간이 초과되었습니다. (10초)")
     except requests.exceptions.ConnectionError:
-        raise requests.RequestException("바이낸스 API에 연결할 수 없습니다.")
+        raise requests.RequestException("CoinGecko API에 연결할 수 없습니다.")
     except requests.exceptions.HTTPError as e:
-        raise requests.RequestException(f"API 오류 발생: {e.response.status_code}")
+        raise requests.RequestException(f"CoinGecko API 오류 발생: {e.response.status_code}")
+
+def get_coingecko_global_data() -> Dict[str, Any]:
+    """CoinGecko API에서 글로벌 시장 데이터를 조회합니다.
+    
+    Returns:
+        dict: 글로벌 시장 데이터
+    
+    Raises:
+        requests.RequestException: API 요청 실패시
+    """
+    try:
+        url = f"{COINGECKO_BASE_URL}/global"
+        
+        response = requests.get(url, headers=HEADERS, timeout=10)
+        response.raise_for_status()
+        
+        return response.json()
+        
+    except requests.exceptions.Timeout:
+        raise requests.RequestException("CoinGecko 글로벌 API 요청 시간이 초과되었습니다. (10초)")
+    except requests.exceptions.ConnectionError:
+        raise requests.RequestException("CoinGecko 글로벌 API에 연결할 수 없습니다.")
+    except requests.exceptions.HTTPError as e:
+        raise requests.RequestException(f"CoinGecko 글로벌 API 오류 발생: {e.response.status_code}")
 
 @mcp.tool
 def get_coin_price(symbol: str) -> Dict[str, Any]:
@@ -226,30 +303,26 @@ def get_coin_price(symbol: str) -> Dict[str, Any]:
     
     Returns:
         dict: {
-            "symbol": "BTCUSDT",
+            "symbol": "BTC",
             "price": 43250.50,
             "price_krw": 57825000,  # 원화 환산 (USD*1340 가정)
             "timestamp": "2025-09-26T10:30:00Z"
         }
     """
     try:
-        # 심볼을 USDT 형식으로 변환
-        if not symbol.upper().endswith('USDT'):
-            symbol = f"{symbol.upper()}USDT"
-        
-        # 바이낸스 API에서 가격 정보 조회
-        binance_data = get_binance_price(symbol)
+        # CoinGecko API에서 가격 정보 조회
+        coingecko_data = get_coingecko_price(symbol)
         
         # 가격 정보 파싱
-        price_usd = float(binance_data["price"])
-        price_krw = int(price_usd * USD_TO_KRW_RATE)
+        price_usd = coingecko_data["price_usd"]
+        price_krw = coingecko_data["price_krw"]
         
         # 현재 시간 생성
         current_time = datetime.utcnow().strftime("%Y-%m-%dT%H:%M:%SZ")
         
         # 결과 반환
         result = {
-            "symbol": binance_data["symbol"],
+            "symbol": coingecko_data["symbol"],
             "price": price_usd,
             "price_krw": price_krw,
             "timestamp": current_time
@@ -316,35 +389,36 @@ def get_top_gainers(limit: int = 10) -> Dict[str, Any]:
                 "timestamp": datetime.utcnow().strftime("%Y-%m-%dT%H:%M:%SZ")
             }
         
-        # 바이낸스 API에서 24시간 통계 조회
-        stats_data = get_binance_24hr_stats()
+        # CoinGecko API에서 시장 데이터 조회
+        market_data = get_coingecko_market_data()
         
-        # USDT 거래쌍만 필터링하고 유효한 데이터만 선택
-        usdt_pairs = []
-        for coin in stats_data:
-            symbol = coin.get("symbol", "")
-            if symbol.endswith("USDT") and coin.get("volume", "0") != "0":
-                try:
-                    change_percent = float(coin.get("priceChangePercent", "0"))
-                    volume_24h = float(coin.get("volume", "0"))
-                    price = float(coin.get("lastPrice", "0"))
-                    
-                    # 최소 거래량 필터링 (100,000 USDT 이상)
-                    if volume_24h >= 100000 and price > 0:
-                        usdt_pairs.append({
-                            "symbol": symbol,
-                            "price": price,
-                            "change_percent": change_percent,
-                            "volume_24h": volume_24h
-                        })
-                except (ValueError, TypeError):
-                    continue
+        # 유효한 데이터만 필터링
+        valid_coins = []
+        for coin in market_data:
+            try:
+                symbol = coin.get("symbol", "").upper()
+                change_percent = coin.get("price_change_percentage_24h", 0)
+                volume_24h = coin.get("total_volume", 0)
+                price = coin.get("current_price", 0)
+                market_cap = coin.get("market_cap", 0)
+                
+                # 최소 거래량 및 시가총액 필터링
+                if volume_24h >= 100000 and price > 0 and market_cap >= 1000000:
+                    valid_coins.append({
+                        "symbol": symbol,
+                        "price": price,
+                        "change_percent": change_percent,
+                        "volume_24h": volume_24h,
+                        "market_cap": market_cap
+                    })
+            except (ValueError, TypeError):
+                continue
         
         # 변동률 기준으로 내림차순 정렬 (급등 코인)
-        usdt_pairs.sort(key=lambda x: x["change_percent"], reverse=True)
+        valid_coins.sort(key=lambda x: x["change_percent"], reverse=True)
         
         # 상위 N개 선택
-        top_gainers = usdt_pairs[:limit]
+        top_gainers = valid_coins[:limit]
         
         # 순위 추가
         for i, gainer in enumerate(top_gainers, 1):
@@ -407,35 +481,36 @@ def get_top_losers(limit: int = 10) -> Dict[str, Any]:
                 "timestamp": datetime.utcnow().strftime("%Y-%m-%dT%H:%M:%SZ")
             }
         
-        # 바이낸스 API에서 24시간 통계 조회
-        stats_data = get_binance_24hr_stats()
+        # CoinGecko API에서 시장 데이터 조회
+        market_data = get_coingecko_market_data()
         
-        # USDT 거래쌍만 필터링하고 유효한 데이터만 선택
-        usdt_pairs = []
-        for coin in stats_data:
-            symbol = coin.get("symbol", "")
-            if symbol.endswith("USDT") and coin.get("volume", "0") != "0":
-                try:
-                    change_percent = float(coin.get("priceChangePercent", "0"))
-                    volume_24h = float(coin.get("volume", "0"))
-                    price = float(coin.get("lastPrice", "0"))
-                    
-                    # 최소 거래량 필터링 (100,000 USDT 이상)
-                    if volume_24h >= 100000 and price > 0:
-                        usdt_pairs.append({
-                            "symbol": symbol,
-                            "price": price,
-                            "change_percent": change_percent,
-                            "volume_24h": volume_24h
-                        })
-                except (ValueError, TypeError):
-                    continue
+        # 유효한 데이터만 필터링
+        valid_coins = []
+        for coin in market_data:
+            try:
+                symbol = coin.get("symbol", "").upper()
+                change_percent = coin.get("price_change_percentage_24h", 0)
+                volume_24h = coin.get("total_volume", 0)
+                price = coin.get("current_price", 0)
+                market_cap = coin.get("market_cap", 0)
+                
+                # 최소 거래량 및 시가총액 필터링
+                if volume_24h >= 100000 and price > 0 and market_cap >= 1000000:
+                    valid_coins.append({
+                        "symbol": symbol,
+                        "price": price,
+                        "change_percent": change_percent,
+                        "volume_24h": volume_24h,
+                        "market_cap": market_cap
+                    })
+            except (ValueError, TypeError):
+                continue
         
         # 변동률 기준으로 오름차순 정렬 (급락 코인)
-        usdt_pairs.sort(key=lambda x: x["change_percent"])
+        valid_coins.sort(key=lambda x: x["change_percent"])
         
         # 상위 N개 선택
-        top_losers = usdt_pairs[:limit]
+        top_losers = valid_coins[:limit]
         
         # 순위 추가
         for i, loser in enumerate(top_losers, 1):
@@ -489,48 +564,56 @@ def get_market_overview() -> Dict[str, Any]:
         }
     """
     try:
-        # 바이낸스 API에서 24시간 통계 조회
-        stats_data = get_binance_24hr_stats()
+        # CoinGecko API에서 글로벌 데이터 조회
+        global_data = get_coingecko_global_data()
+        market_data = get_coingecko_market_data()
         
-        # USDT 거래쌍만 필터링하고 유효한 데이터만 선택
-        usdt_pairs = []
-        total_volume = 0
-        total_change = 0
+        # 글로벌 데이터 파싱
+        global_stats = global_data.get("data", {})
+        total_market_cap = global_stats.get("total_market_cap", {}).get("usd", 0)
+        total_volume = global_stats.get("total_volume", {}).get("usd", 0)
+        active_cryptocurrencies = global_stats.get("active_cryptocurrencies", 0)
+        market_cap_change = global_stats.get("market_cap_change_percentage_24h_usd", 0)
+        
+        # 시장 데이터 분석
         coins_up = 0
         coins_down = 0
+        total_change = 0
         valid_coins = 0
         
-        for coin in stats_data:
-            symbol = coin.get("symbol", "")
-            if symbol.endswith("USDT") and coin.get("volume", "0") != "0":
-                try:
-                    change_percent = float(coin.get("priceChangePercent", "0"))
-                    volume_24h = float(coin.get("volume", "0"))
-                    price = float(coin.get("lastPrice", "0"))
+        # 거래량 기준 상위 3개 코인 찾기
+        top_volume_coins = []
+        
+        for coin in market_data:
+            try:
+                symbol = coin.get("symbol", "").upper()
+                change_percent = coin.get("price_change_percentage_24h", 0)
+                volume_24h = coin.get("total_volume", 0)
+                price = coin.get("current_price", 0)
+                market_cap = coin.get("market_cap", 0)
+                
+                # 최소 거래량 및 시가총액 필터링
+                if volume_24h >= 10000 and price > 0 and market_cap >= 1000000:
+                    valid_coins += 1
+                    total_change += change_percent
                     
-                    # 최소 거래량 필터링 (10,000 USDT 이상)
-                    if volume_24h >= 10000 and price > 0:
-                        usdt_pairs.append({
-                            "symbol": symbol,
-                            "volume": volume_24h,
-                            "change_percent": change_percent
-                        })
-                        
-                        total_volume += volume_24h
-                        total_change += change_percent
-                        valid_coins += 1
-                        
-                        if change_percent > 0:
-                            coins_up += 1
-                        elif change_percent < 0:
-                            coins_down += 1
-                            
-                except (ValueError, TypeError):
-                    continue
+                    if change_percent > 0:
+                        coins_up += 1
+                    elif change_percent < 0:
+                        coins_down += 1
+                    
+                    # 거래량 기준 상위 코인 추적
+                    top_volume_coins.append({
+                        "symbol": symbol,
+                        "volume": volume_24h
+                    })
+                    
+            except (ValueError, TypeError):
+                continue
         
         # 거래량 기준으로 정렬하여 상위 3개 선택
-        usdt_pairs.sort(key=lambda x: x["volume"], reverse=True)
-        top_3_by_volume = usdt_pairs[:3]
+        top_volume_coins.sort(key=lambda x: x["volume"], reverse=True)
+        top_3_by_volume = top_volume_coins[:3]
         
         # 평균 변동률 계산
         avg_change = total_change / valid_coins if valid_coins > 0 else 0
@@ -651,15 +734,14 @@ def get_kimchi_premium(symbols: str = "BTC,ETH,XRP") -> Dict[str, Any]:
                 "timestamp": datetime.utcnow().strftime("%Y-%m-%dT%H:%M:%SZ")
             }
         
-        # 바이낸스 가격 조회
-        binance_prices = {}
+        # CoinGecko 가격 조회
+        coingecko_prices = {}
         for symbol in valid_symbols:
             try:
-                binance_symbol = SUPPORTED_COINS[symbol]["binance"]
-                binance_data = get_binance_price(binance_symbol)
-                binance_prices[symbol] = float(binance_data["price"])
+                coingecko_data = get_coingecko_price(symbol)
+                coingecko_prices[symbol] = coingecko_data["price_usd"]
             except Exception as e:
-                print(f"바이낸스 {symbol} 가격 조회 실패: {e}")
+                print(f"CoinGecko {symbol} 가격 조회 실패: {e}")
                 continue
         
         # 김치 프리미엄 계산
@@ -667,14 +749,14 @@ def get_kimchi_premium(symbols: str = "BTC,ETH,XRP") -> Dict[str, Any]:
         premiums = []
         
         for symbol in valid_symbols:
-            if symbol in upbit_prices and symbol in binance_prices:
+            if symbol in upbit_prices and symbol in coingecko_prices:
                 upbit_krw = upbit_prices[symbol]
-                binance_usd = binance_prices[symbol]
-                binance_krw = binance_usd * exchange_rate
+                coingecko_usd = coingecko_prices[symbol]
+                coingecko_krw = coingecko_usd * exchange_rate
                 
                 # 프리미엄 계산
-                premium_percent = ((upbit_krw - binance_krw) / binance_krw) * 100
-                premium_amount = upbit_krw - binance_krw
+                premium_percent = ((upbit_krw - coingecko_krw) / coingecko_krw) * 100
+                premium_amount = upbit_krw - coingecko_krw
                 
                 # 상태 분류
                 if premium_percent > 0.5:
@@ -687,12 +769,12 @@ def get_kimchi_premium(symbols: str = "BTC,ETH,XRP") -> Dict[str, Any]:
                 coin_data = {
                     "symbol": symbol,
                     "upbit_price_krw": int(upbit_krw),
-                    "binance_price_usd": binance_usd,
-                    "binance_price_krw": int(binance_krw),
+                    "binance_price_usd": coingecko_usd,
+                    "binance_price_krw": int(coingecko_krw),
                     "premium_percent": round(premium_percent, 2),
                     "premium_amount_krw": int(premium_amount),
                     "status": status,
-                    "calculation_detail": f"업비트 {upbit_krw:,.0f}원 - 바이낸스 {binance_krw:,.0f}원 = {premium_amount:+,.0f}원 ({premium_percent:+.2f}%)"
+                    "calculation_detail": f"업비트 {upbit_krw:,.0f}원 - CoinGecko {coingecko_krw:,.0f}원 = {premium_amount:+,.0f}원 ({premium_percent:+.2f}%)"
                 }
                 
                 coins_data.append(coin_data)
@@ -911,62 +993,42 @@ def get_coin_dominance() -> Dict[str, Any]:
         }
     """
     try:
-        # 바이낸스 24시간 통계 조회
-        stats_data = get_binance_24hr_stats()
+        # CoinGecko 글로벌 데이터 조회
+        global_data = get_coingecko_global_data()
         
-        # BTC, ETH 거래량 및 가격 추출
-        btc_volume = 0
-        eth_volume = 0
-        btc_price = 0
-        eth_price = 0
-        total_volume = 0
+        # 글로벌 데이터에서 도미넌스 정보 추출
+        global_stats = global_data.get("data", {})
+        market_cap_percentage = global_stats.get("market_cap_percentage", {})
         
-        for coin in stats_data:
-            symbol = coin.get("symbol", "")
-            if symbol == "BTCUSDT":
-                btc_volume = float(coin.get("volume", "0"))
-                btc_price = float(coin.get("lastPrice", "0"))
-            elif symbol == "ETHUSDT":
-                eth_volume = float(coin.get("volume", "0"))
-                eth_price = float(coin.get("lastPrice", "0"))
-            
-            # 전체 거래량 계산 (USDT 거래쌍만)
-            if symbol.endswith("USDT"):
-                try:
-                    volume = float(coin.get("volume", "0"))
-                    if volume >= 10000:  # 최소 거래량 필터링
-                        total_volume += volume
-                except (ValueError, TypeError):
-                    continue
+        # BTC, ETH 도미넌스 추출
+        btc_dominance = market_cap_percentage.get("btc", 0)
+        eth_dominance = market_cap_percentage.get("eth", 0)
+        others_dominance = 100 - btc_dominance - eth_dominance
         
-        if total_volume == 0 or btc_volume == 0 or eth_volume == 0:
-            return {
-                "error": "도미넌스 데이터를 계산할 수 없습니다",
-                "details": "충분한 거래량 데이터를 찾을 수 없습니다",
-                "timestamp": datetime.utcnow().strftime("%Y-%m-%dT%H:%M:%SZ")
-            }
+        # 시가총액 정보
+        total_market_cap = global_stats.get("total_market_cap", {}).get("usd", 0)
+        btc_market_cap = total_market_cap * (btc_dominance / 100)
+        eth_market_cap = total_market_cap * (eth_dominance / 100)
+        others_market_cap = total_market_cap * (others_dominance / 100)
         
-        # 도미넌스 계산
-        dominance_data = calculate_dominance(btc_volume, eth_volume, total_volume)
+        # BTC, ETH 가격 조회
+        btc_price_data = get_coingecko_price("BTC")
+        eth_price_data = get_coingecko_price("ETH")
         
-        # 시가총액 추정 (거래량 기반 근사치)
-        # 실제 시가총액은 더 복잡하지만, 거래량 비율로 근사 추정
-        estimated_total_market_cap = 3.5e12  # 3.5조 달러 추정
-        btc_market_cap = estimated_total_market_cap * (dominance_data["btc"] / 100)
-        eth_market_cap = estimated_total_market_cap * (dominance_data["eth"] / 100)
-        others_market_cap = estimated_total_market_cap * (dominance_data["others"] / 100)
+        btc_price = btc_price_data.get("price_usd", 0)
+        eth_price = eth_price_data.get("price_usd", 0)
         
         # BTC 도미넌스 레벨 분석
-        btc_dominance_level = "높음" if dominance_data["btc"] > 50 else "보통" if dominance_data["btc"] > 30 else "낮음"
+        btc_dominance_level = "높음" if btc_dominance > 50 else "보통" if btc_dominance > 30 else "낮음"
         
         # 시장 단계 분석
-        market_phase, phase_description = analyze_market_phase(dominance_data["btc"])
+        market_phase, phase_description = analyze_market_phase(btc_dominance)
         
         # 해석 생성
-        interpretation = f"비트코인 도미넌스가 {dominance_data['btc']:.1f}%로 "
-        if dominance_data["btc"] > 50:
+        interpretation = f"비트코인 도미넌스가 {btc_dominance:.1f}%로 "
+        if btc_dominance > 50:
             interpretation += "높아 비트코인 중심의 시장 상황입니다"
-        elif dominance_data["btc"] < 35:
+        elif btc_dominance < 35:
             interpretation += "낮아 알트코인들이 활발한 시장 상황입니다"
         else:
             interpretation += "적당해 비트코인과 알트코인이 균형을 이루고 있습니다"
@@ -976,24 +1038,24 @@ def get_coin_dominance() -> Dict[str, Any]:
             "title": "암호화폐 시장 도미넌스",
             "timestamp": datetime.utcnow().strftime("%Y-%m-%dT%H:%M:%SZ"),
             "market_cap_info": {
-                "total_market_cap_usd": int(estimated_total_market_cap),
-                "data_source": "바이낸스 24시간 거래량 기반 추정"
+                "total_market_cap_usd": int(total_market_cap),
+                "data_source": "CoinGecko 글로벌 데이터"
             },
             "dominance": {
                 "bitcoin": {
-                    "percentage": round(dominance_data["btc"], 1),
+                    "percentage": round(btc_dominance, 1),
                     "market_cap_usd": int(btc_market_cap),
                     "price_usd": btc_price,
-                    "status": "지배적" if dominance_data["btc"] > 50 else "강세"
+                    "status": "지배적" if btc_dominance > 50 else "강세"
                 },
                 "ethereum": {
-                    "percentage": round(dominance_data["eth"], 1),
+                    "percentage": round(eth_dominance, 1),
                     "market_cap_usd": int(eth_market_cap),
                     "price_usd": eth_price,
-                    "status": "강세" if dominance_data["eth"] > 15 else "보통"
+                    "status": "강세" if eth_dominance > 15 else "보통"
                 },
                 "others": {
-                    "percentage": round(dominance_data["others"], 1),
+                    "percentage": round(others_dominance, 1),
                     "market_cap_usd": int(others_market_cap),
                     "description": "기타 알트코인들"
                 }
