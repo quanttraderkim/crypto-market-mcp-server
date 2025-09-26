@@ -1,0 +1,1028 @@
+"""
+Crypto Market MCP Server
+바이낸스 API를 활용한 암호화폐 시장 정보 제공 서버
+"""
+
+import requests
+import time
+from datetime import datetime
+from typing import Dict, Any
+from fastmcp import FastMCP
+
+# FastMCP 서버 초기화
+mcp = FastMCP("Crypto Market MCP Server")
+
+# 바이낸스 API 기본 설정
+BINANCE_BASE_URL = "https://api.binance.com/api/v3"
+USD_TO_KRW_RATE = 1340  # 고정 환율 (원/달러)
+
+# 업비트와 바이낸스에서 모두 거래되는 코인들
+SUPPORTED_COINS = {
+    "BTC": {"upbit": "KRW-BTC", "binance": "BTCUSDT"},
+    "ETH": {"upbit": "KRW-ETH", "binance": "ETHUSDT"},
+    "XRP": {"upbit": "KRW-XRP", "binance": "XRPUSDT"},
+    "ADA": {"upbit": "KRW-ADA", "binance": "ADAUSDT"},
+    "DOT": {"upbit": "KRW-DOT", "binance": "DOTUSDT"},
+    "LINK": {"upbit": "KRW-LINK", "binance": "LINKUSDT"},
+    "LTC": {"upbit": "KRW-LTC", "binance": "LTCUSDT"},
+    "BCH": {"upbit": "KRW-BCH", "binance": "BCHUSDT"},
+    "EOS": {"upbit": "KRW-EOS", "binance": "EOSUSDT"},
+    "TRX": {"upbit": "KRW-TRX", "binance": "TRXUSDT"}
+}
+
+# API 요청 헤더 설정
+HEADERS = {
+    "User-Agent": "CryptoMarketMCP/1.0",
+    "Accept": "application/json"
+}
+
+def get_binance_price(symbol: str) -> Dict[str, Any]:
+    """
+    바이낸스 API에서 특정 심볼의 가격 정보를 조회합니다.
+    
+    Args:
+        symbol: 암호화폐 심볼 (예: BTCUSDT, ETHUSDT)
+    
+    Returns:
+        dict: 바이낸스 API 응답 데이터
+    
+    Raises:
+        requests.RequestException: API 요청 실패시
+        ValueError: 잘못된 심볼 형식시
+    """
+    # 심볼 형식 검증 (USDT로 끝나야 함)
+    if not symbol.upper().endswith('USDT'):
+        raise ValueError(f"잘못된 심볼 형식입니다. '{symbol}'는 USDT로 끝나야 합니다.")
+    
+    # API 엔드포인트 구성
+    url = f"{BINANCE_BASE_URL}/ticker/price"
+    params = {"symbol": symbol.upper()}
+    
+    try:
+        # API 요청 (타임아웃 3초 설정)
+        response = requests.get(url, params=params, headers=HEADERS, timeout=3)
+        response.raise_for_status()  # HTTP 에러 발생시 예외 처리
+        
+        return response.json()
+        
+    except requests.exceptions.Timeout:
+        raise requests.RequestException("API 요청 시간이 초과되었습니다. (3초)")
+    except requests.exceptions.ConnectionError:
+        raise requests.RequestException("바이낸스 API에 연결할 수 없습니다.")
+    except requests.exceptions.HTTPError as e:
+        if e.response.status_code == 400:
+            raise ValueError(f"존재하지 않는 심볼입니다: {symbol}")
+        else:
+            raise requests.RequestException(f"API 오류 발생: {e.response.status_code}")
+
+def get_usd_krw_rate() -> tuple:
+    """실시간 USD/KRW 환율을 조회합니다 (2단계 시도)
+    
+    Returns:
+        tuple: (환율, 데이터소스) 또는 (None, 에러메시지)
+    """
+    
+    # 1차: Yahoo Finance (yfinance) - 이미 설치된 패키지 활용
+    try:
+        import yfinance as yf
+        ticker = yf.Ticker("USDKRW=X")
+        rate = ticker.history(period="1d", interval="1m")['Close'][-1]
+        if 1000 <= rate <= 2000:  # 합리적 환율 범위 체크
+            return float(rate), "Yahoo Finance"
+    except Exception as e:
+        print(f"Yahoo Finance 환율 조회 실패: {e}")
+    
+    # 2차: Exchange Rate API
+    try:
+        response = requests.get("https://api.exchangerate-api.com/v4/latest/USD", timeout=5)
+        if response.status_code == 200:
+            rate = response.json()['rates']['KRW']
+            if 1000 <= rate <= 2000:  # 합리적 환율 범위 체크
+                return float(rate), "Exchange Rate API"
+    except Exception as e:
+        print(f"Exchange Rate API 조회 실패: {e}")
+    
+    # 모든 시도 실패
+        return None, "모든 환율 API가 응답하지 않습니다"
+
+def get_fear_greed_data() -> Dict[str, Any]:
+    """Alternative.me API에서 공포&탐욕 지수 데이터를 조회합니다.
+    
+    Returns:
+        dict: 공포&탐욕 지수 데이터 또는 None (실패시)
+    
+    Raises:
+        requests.RequestException: API 요청 실패시
+    """
+    try:
+        # 현재 지수 조회
+        current_url = "https://api.alternative.me/fng/?limit=1"
+        current_response = requests.get(current_url, headers=HEADERS, timeout=5)
+        current_response.raise_for_status()
+        current_data = current_response.json()
+        
+        # 과거 데이터 조회 (30일)
+        history_url = "https://api.alternative.me/fng/?limit=30"
+        history_response = requests.get(history_url, headers=HEADERS, timeout=5)
+        history_response.raise_for_status()
+        history_data = history_response.json()
+        
+        return {
+            "current": current_data,
+            "history": history_data
+        }
+        
+    except requests.exceptions.Timeout:
+        raise requests.RequestException("공포&탐욕 지수 API 요청 시간이 초과되었습니다. (5초)")
+    except requests.exceptions.ConnectionError:
+        raise requests.RequestException("Alternative.me API에 연결할 수 없습니다.")
+    except requests.exceptions.HTTPError as e:
+        raise requests.RequestException(f"공포&탐욕 지수 API 오류 발생: {e.response.status_code}")
+
+def classify_fear_greed(value: int) -> tuple:
+    """공포&탐욕 지수를 분류하고 설명을 반환합니다"""
+    if value <= 24:
+        return "극도의 공포", "매우 강한 매수 신호일 수 있습니다"
+    elif value <= 44:
+        return "공포", "시장이 공포 상태입니다. 매수 기회일 수 있습니다"
+    elif value <= 55:
+        return "중립", "시장이 균형 상태입니다"
+    elif value <= 75:
+        return "탐욕", "시장이 탐욕 상태입니다. 주의가 필요합니다"
+    else:
+        return "극도의 탐욕", "매우 위험한 수준입니다. 매도를 고려해보세요"
+
+def calculate_dominance(btc_volume: float, eth_volume: float, total_volume: float) -> dict:
+    """거래량 기반으로 도미넌스를 추정 계산합니다"""
+    # 거래량을 시가총액 비율로 근사 추정
+    btc_dominance = (btc_volume / total_volume) * 100 * 1.2  # BTC 가중치 적용
+    eth_dominance = (eth_volume / total_volume) * 100 * 0.8  # ETH 가중치 적용
+    others = 100 - btc_dominance - eth_dominance
+    
+    return {
+        "btc": min(btc_dominance, 70),  # 최대 70%로 제한
+        "eth": min(eth_dominance, 25),  # 최대 25%로 제한
+        "others": max(others, 5)        # 최소 5% 보장
+    }
+
+def analyze_market_phase(btc_dominance: float) -> tuple:
+    """BTC 도미넌스 기반 시장 단계 분석"""
+    if btc_dominance > 50:
+        return "비트코인 강세장", "비트코인이 시장을 주도하고 있습니다"
+    elif btc_dominance < 35:
+        return "알트코인 시즌", "알트코인들이 강세를 보이고 있습니다"
+    else:
+        return "균형", "비트코인과 알트코인이 균형을 이루고 있습니다"
+
+def get_upbit_prices(symbols: list) -> dict:
+    """업비트에서 원화 기준 코인 가격들을 조회합니다"""
+    try:
+        markets = ",".join([f"KRW-{symbol}" for symbol in symbols])
+        url = f"https://api.upbit.com/v1/ticker?markets={markets}"
+        response = requests.get(url, timeout=5)
+        
+        if response.status_code == 200:
+            data = response.json()
+            return {item['market'].replace('KRW-', ''): item['trade_price'] for item in data}
+        else:
+            return None
+    except Exception as e:
+        print(f"업비트 API 오류: {e}")
+        return None
+
+def get_binance_24hr_stats() -> Dict[str, Any]:
+    """
+    바이낸스 API에서 모든 코인의 24시간 통계 정보를 조회합니다.
+    
+    Returns:
+        dict: 바이낸스 API 응답 데이터 (리스트 형태)
+    
+    Raises:
+        requests.RequestException: API 요청 실패시
+    """
+    # API 엔드포인트 구성
+    url = f"{BINANCE_BASE_URL}/ticker/24hr"
+    
+    try:
+        # API 요청 (타임아웃 5초 설정 - 더 많은 데이터 처리)
+        response = requests.get(url, headers=HEADERS, timeout=5)
+        response.raise_for_status()  # HTTP 에러 발생시 예외 처리
+        
+        return response.json()
+        
+    except requests.exceptions.Timeout:
+        raise requests.RequestException("API 요청 시간이 초과되었습니다. (5초)")
+    except requests.exceptions.ConnectionError:
+        raise requests.RequestException("바이낸스 API에 연결할 수 없습니다.")
+    except requests.exceptions.HTTPError as e:
+        raise requests.RequestException(f"API 오류 발생: {e.response.status_code}")
+
+@mcp.tool
+def get_coin_price(symbol: str) -> Dict[str, Any]:
+    """특정 암호화폐의 현재 가격을 조회합니다.
+    
+    Args:
+        symbol: 암호화폐 심볼 (예: BTC, ETH, ADA)
+    
+    Returns:
+        dict: {
+            "symbol": "BTCUSDT",
+            "price": 43250.50,
+            "price_krw": 57825000,  # 원화 환산 (USD*1340 가정)
+            "timestamp": "2025-09-26T10:30:00Z"
+        }
+    """
+    try:
+        # 심볼을 USDT 형식으로 변환
+        if not symbol.upper().endswith('USDT'):
+            symbol = f"{symbol.upper()}USDT"
+        
+        # 바이낸스 API에서 가격 정보 조회
+        binance_data = get_binance_price(symbol)
+        
+        # 가격 정보 파싱
+        price_usd = float(binance_data["price"])
+        price_krw = int(price_usd * USD_TO_KRW_RATE)
+        
+        # 현재 시간 생성
+        current_time = datetime.utcnow().strftime("%Y-%m-%dT%H:%M:%SZ")
+        
+        # 결과 반환
+        result = {
+            "symbol": binance_data["symbol"],
+            "price": price_usd,
+            "price_krw": price_krw,
+            "timestamp": current_time
+        }
+        
+        return result
+        
+    except ValueError as e:
+        # 잘못된 심볼이나 형식 오류
+        return {
+            "error": "입력 오류",
+            "message": str(e),
+            "symbol": symbol,
+            "timestamp": datetime.utcnow().strftime("%Y-%m-%dT%H:%M:%SZ")
+        }
+        
+    except requests.RequestException as e:
+        # API 연결 오류
+        return {
+            "error": "API 오류",
+            "message": str(e),
+            "symbol": symbol,
+            "timestamp": datetime.utcnow().strftime("%Y-%m-%dT%H:%M:%SZ")
+        }
+        
+    except Exception as e:
+        # 기타 예상치 못한 오류
+        return {
+            "error": "시스템 오류",
+            "message": f"예상치 못한 오류가 발생했습니다: {str(e)}",
+            "symbol": symbol,
+            "timestamp": datetime.utcnow().strftime("%Y-%m-%dT%H:%M:%SZ")
+        }
+
+@mcp.tool
+def get_top_gainers(limit: int = 10) -> Dict[str, Any]:
+    """24시간 기준 가장 많이 상승한 암호화폐 목록을 조회합니다.
+    
+    Args:
+        limit: 조회할 코인 개수 (기본값: 10, 최대: 20)
+    
+    Returns:
+        dict: {
+            "title": "24시간 급등 코인 TOP 10",
+            "timestamp": "2025-09-26T10:30:00Z",
+            "gainers": [
+                {
+                    "rank": 1,
+                    "symbol": "ASTUSDT",
+                    "price": 0.1250,
+                    "change_percent": 45.67,
+                    "volume_24h": 12500000
+                },
+                ...
+            ]
+        }
+    """
+    try:
+        # limit 매개변수 검증
+        if not isinstance(limit, int) or limit < 1 or limit > 20:
+            return {
+                "error": "입력 오류",
+                "message": "limit은 1-20 사이의 정수여야 합니다.",
+                "timestamp": datetime.utcnow().strftime("%Y-%m-%dT%H:%M:%SZ")
+            }
+        
+        # 바이낸스 API에서 24시간 통계 조회
+        stats_data = get_binance_24hr_stats()
+        
+        # USDT 거래쌍만 필터링하고 유효한 데이터만 선택
+        usdt_pairs = []
+        for coin in stats_data:
+            symbol = coin.get("symbol", "")
+            if symbol.endswith("USDT") and coin.get("volume", "0") != "0":
+                try:
+                    change_percent = float(coin.get("priceChangePercent", "0"))
+                    volume_24h = float(coin.get("volume", "0"))
+                    price = float(coin.get("lastPrice", "0"))
+                    
+                    # 최소 거래량 필터링 (100,000 USDT 이상)
+                    if volume_24h >= 100000 and price > 0:
+                        usdt_pairs.append({
+                            "symbol": symbol,
+                            "price": price,
+                            "change_percent": change_percent,
+                            "volume_24h": volume_24h
+                        })
+                except (ValueError, TypeError):
+                    continue
+        
+        # 변동률 기준으로 내림차순 정렬 (급등 코인)
+        usdt_pairs.sort(key=lambda x: x["change_percent"], reverse=True)
+        
+        # 상위 N개 선택
+        top_gainers = usdt_pairs[:limit]
+        
+        # 순위 추가
+        for i, gainer in enumerate(top_gainers, 1):
+            gainer["rank"] = i
+        
+        # 결과 반환
+        result = {
+            "title": f"24시간 급등 코인 TOP {limit}",
+            "timestamp": datetime.utcnow().strftime("%Y-%m-%dT%H:%M:%SZ"),
+            "gainers": top_gainers
+        }
+        
+        return result
+        
+    except requests.RequestException as e:
+        # API 연결 오류
+        return {
+            "error": "API 오류",
+            "message": str(e),
+            "timestamp": datetime.utcnow().strftime("%Y-%m-%dT%H:%M:%SZ")
+        }
+        
+    except Exception as e:
+        # 기타 예상치 못한 오류
+        return {
+            "error": "시스템 오류",
+            "message": f"예상치 못한 오류가 발생했습니다: {str(e)}",
+            "timestamp": datetime.utcnow().strftime("%Y-%m-%dT%H:%M:%SZ")
+        }
+
+@mcp.tool
+def get_top_losers(limit: int = 10) -> Dict[str, Any]:
+    """24시간 기준 가장 많이 하락한 암호화폐 목록을 조회합니다.
+    
+    Args:
+        limit: 조회할 코인 개수 (기본값: 10, 최대: 20)
+    
+    Returns:
+        dict: {
+            "title": "24시간 급락 코인 TOP 10", 
+            "timestamp": "2025-09-26T10:30:00Z",
+            "losers": [
+                {
+                    "rank": 1,
+                    "symbol": "XRPUSDT",
+                    "price": 0.5890,
+                    "change_percent": -12.45,
+                    "volume_24h": 8900000
+                },
+                ...
+            ]
+        }
+    """
+    try:
+        # limit 매개변수 검증
+        if not isinstance(limit, int) or limit < 1 or limit > 20:
+            return {
+                "error": "입력 오류",
+                "message": "limit은 1-20 사이의 정수여야 합니다.",
+                "timestamp": datetime.utcnow().strftime("%Y-%m-%dT%H:%M:%SZ")
+            }
+        
+        # 바이낸스 API에서 24시간 통계 조회
+        stats_data = get_binance_24hr_stats()
+        
+        # USDT 거래쌍만 필터링하고 유효한 데이터만 선택
+        usdt_pairs = []
+        for coin in stats_data:
+            symbol = coin.get("symbol", "")
+            if symbol.endswith("USDT") and coin.get("volume", "0") != "0":
+                try:
+                    change_percent = float(coin.get("priceChangePercent", "0"))
+                    volume_24h = float(coin.get("volume", "0"))
+                    price = float(coin.get("lastPrice", "0"))
+                    
+                    # 최소 거래량 필터링 (100,000 USDT 이상)
+                    if volume_24h >= 100000 and price > 0:
+                        usdt_pairs.append({
+                            "symbol": symbol,
+                            "price": price,
+                            "change_percent": change_percent,
+                            "volume_24h": volume_24h
+                        })
+                except (ValueError, TypeError):
+                    continue
+        
+        # 변동률 기준으로 오름차순 정렬 (급락 코인)
+        usdt_pairs.sort(key=lambda x: x["change_percent"])
+        
+        # 상위 N개 선택
+        top_losers = usdt_pairs[:limit]
+        
+        # 순위 추가
+        for i, loser in enumerate(top_losers, 1):
+            loser["rank"] = i
+        
+        # 결과 반환
+        result = {
+            "title": f"24시간 급락 코인 TOP {limit}",
+            "timestamp": datetime.utcnow().strftime("%Y-%m-%dT%H:%M:%SZ"),
+            "losers": top_losers
+        }
+        
+        return result
+        
+    except requests.RequestException as e:
+        # API 연결 오류
+        return {
+            "error": "API 오류",
+            "message": str(e),
+            "timestamp": datetime.utcnow().strftime("%Y-%m-%dT%H:%M:%SZ")
+        }
+        
+    except Exception as e:
+        # 기타 예상치 못한 오류
+        return {
+            "error": "시스템 오류",
+            "message": f"예상치 못한 오류가 발생했습니다: {str(e)}",
+            "timestamp": datetime.utcnow().strftime("%Y-%m-%dT%H:%M:%SZ")
+        }
+
+@mcp.tool
+def get_market_overview() -> Dict[str, Any]:
+    """전체 암호화폐 시장의 요약 정보를 제공합니다.
+    
+    Returns:
+        dict: {
+            "title": "암호화폐 시장 현황",
+            "timestamp": "2025-09-26T10:30:00Z",
+            "market_summary": {
+                "total_coins": 2000,
+                "total_volume_24h": 45000000000,
+                "avg_change_24h": 2.34,
+                "coins_up": 1200,
+                "coins_down": 800
+            },
+            "top_3_by_volume": [
+                {"symbol": "BTCUSDT", "volume": 15000000000},
+                {"symbol": "ETHUSDT", "volume": 8500000000},
+                {"symbol": "BNBUSDT", "volume": 2100000000}
+            ]
+        }
+    """
+    try:
+        # 바이낸스 API에서 24시간 통계 조회
+        stats_data = get_binance_24hr_stats()
+        
+        # USDT 거래쌍만 필터링하고 유효한 데이터만 선택
+        usdt_pairs = []
+        total_volume = 0
+        total_change = 0
+        coins_up = 0
+        coins_down = 0
+        valid_coins = 0
+        
+        for coin in stats_data:
+            symbol = coin.get("symbol", "")
+            if symbol.endswith("USDT") and coin.get("volume", "0") != "0":
+                try:
+                    change_percent = float(coin.get("priceChangePercent", "0"))
+                    volume_24h = float(coin.get("volume", "0"))
+                    price = float(coin.get("lastPrice", "0"))
+                    
+                    # 최소 거래량 필터링 (10,000 USDT 이상)
+                    if volume_24h >= 10000 and price > 0:
+                        usdt_pairs.append({
+                            "symbol": symbol,
+                            "volume": volume_24h,
+                            "change_percent": change_percent
+                        })
+                        
+                        total_volume += volume_24h
+                        total_change += change_percent
+                        valid_coins += 1
+                        
+                        if change_percent > 0:
+                            coins_up += 1
+                        elif change_percent < 0:
+                            coins_down += 1
+                            
+                except (ValueError, TypeError):
+                    continue
+        
+        # 거래량 기준으로 정렬하여 상위 3개 선택
+        usdt_pairs.sort(key=lambda x: x["volume"], reverse=True)
+        top_3_by_volume = usdt_pairs[:3]
+        
+        # 평균 변동률 계산
+        avg_change = total_change / valid_coins if valid_coins > 0 else 0
+        
+        # 시장 요약 정보
+        market_summary = {
+            "total_coins": valid_coins,
+            "total_volume_24h": int(total_volume),
+            "avg_change_24h": round(avg_change, 2),
+            "coins_up": coins_up,
+            "coins_down": coins_down
+        }
+        
+        # 결과 반환
+        result = {
+            "title": "암호화폐 시장 현황",
+            "timestamp": datetime.utcnow().strftime("%Y-%m-%dT%H:%M:%SZ"),
+            "market_summary": market_summary,
+            "top_3_by_volume": top_3_by_volume
+        }
+        
+        return result
+        
+    except requests.RequestException as e:
+        # API 연결 오류
+        return {
+            "error": "API 오류",
+            "message": str(e),
+            "timestamp": datetime.utcnow().strftime("%Y-%m-%dT%H:%M:%SZ")
+        }
+        
+    except Exception as e:
+        # 기타 예상치 못한 오류
+        return {
+            "error": "시스템 오류",
+            "message": f"예상치 못한 오류가 발생했습니다: {str(e)}",
+            "timestamp": datetime.utcnow().strftime("%Y-%m-%dT%H:%M:%SZ")
+        }
+
+@mcp.tool
+def get_kimchi_premium(symbols: str = "BTC,ETH,XRP") -> Dict[str, Any]:
+    """한국 거래소(업비트)와 바이낸스 간의 김치 프리미엄을 계산합니다.
+    
+    Args:
+        symbols: 조회할 코인 심볼들 (쉼표로 구분, 예: "BTC,ETH,XRP")
+    
+    Returns:
+        dict: 성공시 - {
+            "title": "김치 프리미엄 현황",
+            "timestamp": "2025-09-26T10:30:00Z",
+            "exchange_rate_info": {
+                "rate": 1412.88,
+                "source": "Yahoo Finance",
+                "description": "1 USD = 1,412.88 KRW 기준으로 계산",
+                "last_updated": "실시간"
+            },
+            "coins": [
+                {
+                    "symbol": "BTC",
+                    "upbit_price_krw": 158390000,
+                    "binance_price_usd": 109559.92,
+                    "binance_price_krw": 154795020,
+                    "premium_percent": 2.32,
+                    "premium_amount_krw": 3594980,
+                    "status": "프리미엄",
+                    "calculation_detail": "업비트 158,390,000원 - 바이낸스 154,795,020원 = +3,594,980원 (+2.32%)"
+                }
+            ],
+            "summary": {
+                "avg_premium": 2.31,
+                "max_premium": 2.32,
+                "min_premium": 2.29,
+                "calculation_note": "모든 계산은 실시간 환율 1,412.88원/달러 기준입니다"
+            }
+        }
+        
+        실패시 - {
+            "error": "환율 정보를 가져올 수 없어 김치 프리미엄을 계산할 수 없습니다",
+            "details": "Yahoo Finance와 Exchange Rate API 모두 응답하지 않습니다",
+            "timestamp": "2025-09-26T10:30:00Z",
+            "suggestion": "잠시 후 다시 시도해보세요"
+        }
+    """
+    try:
+        # 심볼 파싱 및 검증
+        symbol_list = [s.strip().upper() for s in symbols.split(',')]
+        valid_symbols = []
+        
+        for symbol in symbol_list:
+            if symbol in SUPPORTED_COINS:
+                valid_symbols.append(symbol)
+            else:
+                print(f"지원하지 않는 심볼: {symbol}")
+        
+        if not valid_symbols:
+            return {
+                "error": "입력 오류",
+                "message": f"지원하지 않는 심볼입니다. 지원 코인: {', '.join(SUPPORTED_COINS.keys())}",
+                "timestamp": datetime.utcnow().strftime("%Y-%m-%dT%H:%M:%SZ")
+            }
+        
+        # 환율 조회 (가장 중요!)
+        exchange_rate, rate_source = get_usd_krw_rate()
+        if exchange_rate is None:
+            return {
+                "error": "환율 정보를 가져올 수 없어 김치 프리미엄을 계산할 수 없습니다",
+                "details": rate_source,
+                "timestamp": datetime.utcnow().strftime("%Y-%m-%dT%H:%M:%SZ"),
+                "suggestion": "잠시 후 다시 시도해보세요"
+            }
+        
+        # 업비트 가격 조회
+        upbit_prices = get_upbit_prices(valid_symbols)
+        if upbit_prices is None:
+            return {
+                "error": "업비트 API 오류",
+                "message": "업비트에서 가격 정보를 가져올 수 없습니다",
+                "timestamp": datetime.utcnow().strftime("%Y-%m-%dT%H:%M:%SZ")
+            }
+        
+        # 바이낸스 가격 조회
+        binance_prices = {}
+        for symbol in valid_symbols:
+            try:
+                binance_symbol = SUPPORTED_COINS[symbol]["binance"]
+                binance_data = get_binance_price(binance_symbol)
+                binance_prices[symbol] = float(binance_data["price"])
+            except Exception as e:
+                print(f"바이낸스 {symbol} 가격 조회 실패: {e}")
+                continue
+        
+        # 김치 프리미엄 계산
+        coins_data = []
+        premiums = []
+        
+        for symbol in valid_symbols:
+            if symbol in upbit_prices and symbol in binance_prices:
+                upbit_krw = upbit_prices[symbol]
+                binance_usd = binance_prices[symbol]
+                binance_krw = binance_usd * exchange_rate
+                
+                # 프리미엄 계산
+                premium_percent = ((upbit_krw - binance_krw) / binance_krw) * 100
+                premium_amount = upbit_krw - binance_krw
+                
+                # 상태 분류
+                if premium_percent > 0.5:
+                    status = "프리미엄"
+                elif premium_percent < -0.5:
+                    status = "디스카운트"
+                else:
+                    status = "균형"
+                
+                coin_data = {
+                    "symbol": symbol,
+                    "upbit_price_krw": int(upbit_krw),
+                    "binance_price_usd": binance_usd,
+                    "binance_price_krw": int(binance_krw),
+                    "premium_percent": round(premium_percent, 2),
+                    "premium_amount_krw": int(premium_amount),
+                    "status": status,
+                    "calculation_detail": f"업비트 {upbit_krw:,.0f}원 - 바이낸스 {binance_krw:,.0f}원 = {premium_amount:+,.0f}원 ({premium_percent:+.2f}%)"
+                }
+                
+                coins_data.append(coin_data)
+                premiums.append(premium_percent)
+        
+        if not coins_data:
+            return {
+                "error": "데이터 부족",
+                "message": "유효한 가격 데이터를 찾을 수 없습니다",
+                "timestamp": datetime.utcnow().strftime("%Y-%m-%dT%H:%M:%SZ")
+            }
+        
+        # 요약 통계 계산
+        avg_premium = sum(premiums) / len(premiums)
+        max_premium = max(premiums)
+        min_premium = min(premiums)
+        
+        summary = {
+            "avg_premium": round(avg_premium, 2),
+            "max_premium": round(max_premium, 2),
+            "min_premium": round(min_premium, 2),
+            "calculation_note": f"모든 계산은 실시간 환율 {exchange_rate:,.2f}원/달러 기준입니다"
+        }
+        
+        # 결과 반환
+        result = {
+            "title": "김치 프리미엄 현황",
+            "timestamp": datetime.utcnow().strftime("%Y-%m-%dT%H:%M:%SZ"),
+            "exchange_rate_info": {
+                "rate": exchange_rate,
+                "source": rate_source,
+                "description": f"1 USD = {exchange_rate:,.2f} KRW 기준으로 계산",
+                "last_updated": "실시간"
+            },
+            "coins": coins_data,
+            "summary": summary
+        }
+        
+        return result
+        
+    except requests.RequestException as e:
+        # API 연결 오류
+        return {
+            "error": "API 오류",
+            "message": str(e),
+            "timestamp": datetime.utcnow().strftime("%Y-%m-%dT%H:%M:%SZ")
+        }
+        
+    except Exception as e:
+        # 기타 예상치 못한 오류
+        return {
+            "error": "시스템 오류",
+            "message": f"예상치 못한 오류가 발생했습니다: {str(e)}",
+            "timestamp": datetime.utcnow().strftime("%Y-%m-%dT%H:%M:%SZ")
+        }
+
+@mcp.tool
+def get_fear_greed_index() -> Dict[str, Any]:
+    """암호화폐 시장의 공포&탐욕 지수를 조회합니다.
+    
+    Returns:
+        dict: 성공시 - {
+            "title": "암호화폐 공포&탐욕 지수",
+            "timestamp": "2025-09-26T10:30:00Z",
+            "current": {
+                "value": 45,
+                "classification": "공포",
+                "description": "시장이 공포 상태입니다. 매수 기회일 수 있습니다."
+            },
+            "history": {
+                "yesterday": {"value": 42, "classification": "공포"},
+                "last_week": {"value": 38, "classification": "극도의 공포"},
+                "last_month": {"value": 55, "classification": "중립"}
+            },
+            "trend_analysis": "지난 주 대비 상승세, 시장 심리 개선 중",
+            "interpretation": {
+                "range_explanation": "0-24: 극도의 공포, 25-44: 공포, 45-55: 중립, 56-75: 탐욕, 76-100: 극도의 탐욕",
+                "current_meaning": "현재 지수 45는 시장 참가자들이 다소 두려워하고 있음을 의미합니다"
+            }
+        }
+        
+        실패시 - {
+            "error": "공포&탐욕 지수를 가져올 수 없습니다",
+            "details": "Alternative.me API가 응답하지 않습니다",
+            "timestamp": "2025-09-26T10:30:00Z",
+            "suggestion": "잠시 후 다시 시도해보세요"
+        }
+    """
+    try:
+        # 공포&탐욕 지수 데이터 조회
+        fng_data = get_fear_greed_data()
+        
+        # 현재 지수 파싱
+        current_fng = fng_data["current"]["data"][0]
+        current_value = int(current_fng["value"])
+        current_classification, current_description = classify_fear_greed(current_value)
+        
+        # 과거 데이터 파싱
+        history_data = fng_data["history"]["data"]
+        
+        # 어제 데이터
+        yesterday_value = int(history_data[1]["value"]) if len(history_data) > 1 else current_value
+        yesterday_classification, _ = classify_fear_greed(yesterday_value)
+        
+        # 지난 주 데이터 (7일 전)
+        last_week_value = int(history_data[7]["value"]) if len(history_data) > 7 else current_value
+        last_week_classification, _ = classify_fear_greed(last_week_value)
+        
+        # 지난 달 데이터 (30일 전)
+        last_month_value = int(history_data[-1]["value"]) if len(history_data) > 0 else current_value
+        last_month_classification, _ = classify_fear_greed(last_month_value)
+        
+        # 트렌드 분석
+        if current_value > last_week_value:
+            trend_analysis = f"지난 주 대비 상승세 ({last_week_value} → {current_value}), 시장 심리 개선 중"
+        elif current_value < last_week_value:
+            trend_analysis = f"지난 주 대비 하락세 ({last_week_value} → {current_value}), 시장 심리 악화 중"
+        else:
+            trend_analysis = f"지난 주와 동일한 수준 ({current_value}), 시장 심리 안정"
+        
+        # 현재 의미 해석
+        current_meaning = f"현재 지수 {current_value}는 시장 참가자들이 "
+        if current_value <= 24:
+            current_meaning += "극도로 두려워하고 있음을 의미합니다"
+        elif current_value <= 44:
+            current_meaning += "다소 두려워하고 있음을 의미합니다"
+        elif current_value <= 55:
+            current_meaning += "균형을 유지하고 있음을 의미합니다"
+        elif current_value <= 75:
+            current_meaning += "탐욕스러워하고 있음을 의미합니다"
+        else:
+            current_meaning += "극도로 탐욕스러워하고 있음을 의미합니다"
+        
+        # 결과 반환
+        result = {
+            "title": "암호화폐 공포&탐욕 지수",
+            "timestamp": datetime.utcnow().strftime("%Y-%m-%dT%H:%M:%SZ"),
+            "current": {
+                "value": current_value,
+                "classification": current_classification,
+                "description": current_description
+            },
+            "history": {
+                "yesterday": {"value": yesterday_value, "classification": yesterday_classification},
+                "last_week": {"value": last_week_value, "classification": last_week_classification},
+                "last_month": {"value": last_month_value, "classification": last_month_classification}
+            },
+            "trend_analysis": trend_analysis,
+            "interpretation": {
+                "range_explanation": "0-24: 극도의 공포, 25-44: 공포, 45-55: 중립, 56-75: 탐욕, 76-100: 극도의 탐욕",
+                "current_meaning": current_meaning
+            }
+        }
+        
+        return result
+        
+    except requests.RequestException as e:
+        # API 연결 오류
+        return {
+            "error": "공포&탐욕 지수를 가져올 수 없습니다",
+            "details": str(e),
+            "timestamp": datetime.utcnow().strftime("%Y-%m-%dT%H:%M:%SZ"),
+            "suggestion": "잠시 후 다시 시도해보세요"
+        }
+        
+    except Exception as e:
+        # 기타 예상치 못한 오류
+        return {
+            "error": "시스템 오류",
+            "message": f"예상치 못한 오류가 발생했습니다: {str(e)}",
+            "timestamp": datetime.utcnow().strftime("%Y-%m-%dT%H:%M:%SZ")
+        }
+
+@mcp.tool
+def get_coin_dominance() -> Dict[str, Any]:
+    """비트코인과 이더리움의 시장 도미넌스를 계산합니다.
+    
+    Returns:
+        dict: 성공시 - {
+            "title": "암호화폐 시장 도미넌스",
+            "timestamp": "2025-09-26T10:30:00Z",
+            "market_cap_info": {
+                "total_market_cap_usd": 3500000000000,  # 3.5조 달러
+                "data_source": "바이낸스 24시간 거래량 기반 추정"
+            },
+            "dominance": {
+                "bitcoin": {
+                    "percentage": 58.5,
+                    "market_cap_usd": 2047500000000,
+                    "price_usd": 109577.87,
+                    "status": "지배적"
+                },
+                "ethereum": {
+                    "percentage": 12.8,
+                    "market_cap_usd": 448000000000,
+                    "price_usd": 3951.68,
+                    "status": "강세"
+                },
+                "others": {
+                    "percentage": 28.7,
+                    "market_cap_usd": 1004500000000,
+                    "description": "기타 알트코인들"
+                }
+            },
+            "analysis": {
+                "btc_dominance_level": "높음",  # 높음(>50%), 보통(30-50%), 낮음(<30%)
+                "market_phase": "비트코인 강세장",  # 비트코인 강세장, 알트코인 시즌, 균형
+                "interpretation": "비트코인 도미넌스가 58.5%로 높아 비트코인 중심의 시장 상황입니다"
+            }
+        }
+        
+        실패시 - {
+            "error": "도미넌스 데이터를 계산할 수 없습니다",
+            "details": "시가총액 정보를 가져오지 못했습니다",
+            "timestamp": "2025-09-26T10:30:00Z"
+        }
+    """
+    try:
+        # 바이낸스 24시간 통계 조회
+        stats_data = get_binance_24hr_stats()
+        
+        # BTC, ETH 거래량 및 가격 추출
+        btc_volume = 0
+        eth_volume = 0
+        btc_price = 0
+        eth_price = 0
+        total_volume = 0
+        
+        for coin in stats_data:
+            symbol = coin.get("symbol", "")
+            if symbol == "BTCUSDT":
+                btc_volume = float(coin.get("volume", "0"))
+                btc_price = float(coin.get("lastPrice", "0"))
+            elif symbol == "ETHUSDT":
+                eth_volume = float(coin.get("volume", "0"))
+                eth_price = float(coin.get("lastPrice", "0"))
+            
+            # 전체 거래량 계산 (USDT 거래쌍만)
+            if symbol.endswith("USDT"):
+                try:
+                    volume = float(coin.get("volume", "0"))
+                    if volume >= 10000:  # 최소 거래량 필터링
+                        total_volume += volume
+                except (ValueError, TypeError):
+                    continue
+        
+        if total_volume == 0 or btc_volume == 0 or eth_volume == 0:
+            return {
+                "error": "도미넌스 데이터를 계산할 수 없습니다",
+                "details": "충분한 거래량 데이터를 찾을 수 없습니다",
+                "timestamp": datetime.utcnow().strftime("%Y-%m-%dT%H:%M:%SZ")
+            }
+        
+        # 도미넌스 계산
+        dominance_data = calculate_dominance(btc_volume, eth_volume, total_volume)
+        
+        # 시가총액 추정 (거래량 기반 근사치)
+        # 실제 시가총액은 더 복잡하지만, 거래량 비율로 근사 추정
+        estimated_total_market_cap = 3.5e12  # 3.5조 달러 추정
+        btc_market_cap = estimated_total_market_cap * (dominance_data["btc"] / 100)
+        eth_market_cap = estimated_total_market_cap * (dominance_data["eth"] / 100)
+        others_market_cap = estimated_total_market_cap * (dominance_data["others"] / 100)
+        
+        # BTC 도미넌스 레벨 분석
+        btc_dominance_level = "높음" if dominance_data["btc"] > 50 else "보통" if dominance_data["btc"] > 30 else "낮음"
+        
+        # 시장 단계 분석
+        market_phase, phase_description = analyze_market_phase(dominance_data["btc"])
+        
+        # 해석 생성
+        interpretation = f"비트코인 도미넌스가 {dominance_data['btc']:.1f}%로 "
+        if dominance_data["btc"] > 50:
+            interpretation += "높아 비트코인 중심의 시장 상황입니다"
+        elif dominance_data["btc"] < 35:
+            interpretation += "낮아 알트코인들이 활발한 시장 상황입니다"
+        else:
+            interpretation += "적당해 비트코인과 알트코인이 균형을 이루고 있습니다"
+        
+        # 결과 반환
+        result = {
+            "title": "암호화폐 시장 도미넌스",
+            "timestamp": datetime.utcnow().strftime("%Y-%m-%dT%H:%M:%SZ"),
+            "market_cap_info": {
+                "total_market_cap_usd": int(estimated_total_market_cap),
+                "data_source": "바이낸스 24시간 거래량 기반 추정"
+            },
+            "dominance": {
+                "bitcoin": {
+                    "percentage": round(dominance_data["btc"], 1),
+                    "market_cap_usd": int(btc_market_cap),
+                    "price_usd": btc_price,
+                    "status": "지배적" if dominance_data["btc"] > 50 else "강세"
+                },
+                "ethereum": {
+                    "percentage": round(dominance_data["eth"], 1),
+                    "market_cap_usd": int(eth_market_cap),
+                    "price_usd": eth_price,
+                    "status": "강세" if dominance_data["eth"] > 15 else "보통"
+                },
+                "others": {
+                    "percentage": round(dominance_data["others"], 1),
+                    "market_cap_usd": int(others_market_cap),
+                    "description": "기타 알트코인들"
+                }
+            },
+            "analysis": {
+                "btc_dominance_level": btc_dominance_level,
+                "market_phase": market_phase,
+                "interpretation": interpretation
+            }
+        }
+        
+        return result
+        
+    except requests.RequestException as e:
+        # API 연결 오류
+        return {
+            "error": "도미넌스 데이터를 계산할 수 없습니다",
+            "details": str(e),
+            "timestamp": datetime.utcnow().strftime("%Y-%m-%dT%H:%M:%SZ")
+        }
+        
+    except Exception as e:
+        # 기타 예상치 못한 오류
+        return {
+            "error": "시스템 오류",
+            "message": f"예상치 못한 오류가 발생했습니다: {str(e)}",
+            "timestamp": datetime.utcnow().strftime("%Y-%m-%dT%H:%M:%SZ")
+        }
+
+# 서버 실행
+if __name__ == "__main__":
+    mcp.run()
