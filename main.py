@@ -153,7 +153,7 @@ def get_usd_krw_rate() -> tuple:
         if 1000 <= rate <= 2000:  # 합리적 환율 범위 체크
             return float(rate), "Yahoo Finance"
     except Exception as e:
-        print(f"Yahoo Finance 환율 조회 실패: {e}")
+        pass
     
     # 2차: Exchange Rate API
     try:
@@ -163,7 +163,7 @@ def get_usd_krw_rate() -> tuple:
             if 1000 <= rate <= 2000:  # 합리적 환율 범위 체크
                 return float(rate), "Exchange Rate API"
     except Exception as e:
-        print(f"Exchange Rate API 조회 실패: {e}")
+        pass
     
     # 모든 시도 실패
     return None, "모든 환율 API가 응답하지 않습니다"
@@ -237,7 +237,6 @@ def get_upbit_prices(symbols: list) -> dict:
         else:
             return None
     except Exception as e:
-        print(f"업비트 API 오류: {e}")
         return None
 
 def get_coingecko_market_data() -> Dict[str, Any]:
@@ -704,16 +703,9 @@ def get_kimchi_premium(symbols: str = "BTC,ETH,XRP") -> Dict[str, Any]:
         symbol_list = [s.strip().upper() for s in symbols.split(',')]
         valid_symbols = []
         
-        print(f"Debug: 입력 심볼: {symbols}")
-        print(f"Debug: 파싱된 심볼: {symbol_list}")
-        
         for symbol in symbol_list:
             if symbol in SUPPORTED_COINS:
                 valid_symbols.append(symbol)
-            else:
-                print(f"지원하지 않는 심볼: {symbol}")
-        
-        print(f"Debug: 유효한 심볼: {valid_symbols}")
         
         if not valid_symbols:
             return {
@@ -722,11 +714,8 @@ def get_kimchi_premium(symbols: str = "BTC,ETH,XRP") -> Dict[str, Any]:
                 "timestamp": datetime.utcnow().strftime("%Y-%m-%dT%H:%M:%SZ")
             }
         
-        # 환율 조회 (가장 중요!)
-        print(f"Debug: 환율 조회 시작...")
+        # 환율 조회
         exchange_rate, rate_source = get_usd_krw_rate()
-        print(f"Debug: 환율 조회 결과: {exchange_rate}, {rate_source}")
-        
         if exchange_rate is None:
             return {
                 "error": "환율 정보를 가져올 수 없어 김치 프리미엄을 계산할 수 없습니다",
@@ -736,10 +725,7 @@ def get_kimchi_premium(symbols: str = "BTC,ETH,XRP") -> Dict[str, Any]:
             }
         
         # 업비트 가격 조회
-        print(f"Debug: 업비트 가격 조회 시작...")
         upbit_prices = get_upbit_prices(valid_symbols)
-        print(f"Debug: 업비트 가격 조회 결과: {upbit_prices}")
-        
         if upbit_prices is None:
             return {
                 "error": "업비트 API 오류",
@@ -748,21 +734,14 @@ def get_kimchi_premium(symbols: str = "BTC,ETH,XRP") -> Dict[str, Any]:
             }
         
         # CoinGecko 가격 조회
-        print(f"Debug: CoinGecko 가격 조회 시작...")
         coingecko_prices = {}
         for symbol in valid_symbols:
             try:
                 coingecko_data = get_coingecko_price(symbol)
                 if coingecko_data and "price_usd" in coingecko_data:
                     coingecko_prices[symbol] = coingecko_data["price_usd"]
-                    print(f"Debug: CoinGecko {symbol}: ${coingecko_data['price_usd']:,.2f}")
-                else:
-                    print(f"Debug: CoinGecko {symbol}: 데이터 없음")
             except Exception as e:
-                print(f"CoinGecko {symbol} 가격 조회 실패: {e}")
                 continue
-        
-        print(f"Debug: CoinGecko 가격 조회 결과: {coingecko_prices}")
         
         # 김치 프리미엄 계산
         coins_data = []
@@ -1104,73 +1083,6 @@ def get_coin_dominance() -> Dict[str, Any]:
             "message": f"예상치 못한 오류가 발생했습니다: {str(e)}",
             "timestamp": datetime.utcnow().strftime("%Y-%m-%dT%H:%M:%SZ")
         }
-
-@mcp.tool
-def get_kimchi_premium_simple(symbol: str = "BTC") -> Dict[str, Any]:
-    """단순화된 김치 프리미엄 계산 (테스트용)
-    
-    Args:
-        symbol: 코인 심볼 (현재 BTC만 지원)
-    
-    Returns:
-        dict: 김치 프리미엄 계산 결과
-    """
-    try:
-        if symbol != "BTC":
-            return {"error": "현재 BTC만 지원합니다"}
-        
-        print(f"Debug: 단순화된 김치 프리미엄 계산 시작 - {symbol}")
-        
-        # 환율 조회 (간단한 방법)
-        try:
-            import yfinance as yf
-            ticker = yf.Ticker("USDKRW=X")
-            rate = float(ticker.history(period="1d")['Close'][-1])
-            print(f"Debug: 환율 조회 성공: {rate:.2f} KRW/USD")
-        except Exception as e:
-            print(f"Debug: 환율 조회 실패: {e}")
-            return {"error": f"환율 조회 실패: {str(e)}"}
-        
-        # CoinGecko BTC 가격
-        try:
-            cg_url = "https://api.coingecko.com/api/v3/simple/price?ids=bitcoin&vs_currencies=usd"
-            cg_response = requests.get(cg_url, timeout=10)
-            cg_response.raise_for_status()
-            btc_usd = cg_response.json()['bitcoin']['usd']
-            print(f"Debug: CoinGecko BTC 가격: ${btc_usd:,.2f}")
-        except Exception as e:
-            print(f"Debug: CoinGecko 가격 조회 실패: {e}")
-            return {"error": f"CoinGecko 가격 조회 실패: {str(e)}"}
-        
-        # 업비트 BTC 가격  
-        try:
-            up_url = "https://api.upbit.com/v1/ticker?markets=KRW-BTC"
-            up_response = requests.get(up_url, timeout=5)
-            up_response.raise_for_status()
-            btc_krw = up_response.json()[0]['trade_price']
-            print(f"Debug: 업비트 BTC 가격: ₩{btc_krw:,.0f}")
-        except Exception as e:
-            print(f"Debug: 업비트 가격 조회 실패: {e}")
-            return {"error": f"업비트 가격 조회 실패: {str(e)}"}
-        
-        # 김치 프리미엄 계산
-        btc_krw_converted = btc_usd * rate
-        premium = ((btc_krw - btc_krw_converted) / btc_krw_converted) * 100
-        
-        print(f"Debug: 김치 프리미엄 계산 완료: {premium:+.2f}%")
-        
-        return {
-            "symbol": "BTC",
-            "upbit_krw": btc_krw,
-            "coingecko_usd": btc_usd,
-            "exchange_rate": rate,
-            "premium_percent": round(premium, 2),
-            "status": "프리미엄" if premium > 0.5 else "디스카운트" if premium < -0.5 else "균형",
-            "timestamp": datetime.utcnow().strftime("%Y-%m-%dT%H:%M:%SZ")
-        }
-    except Exception as e:
-        print(f"Debug: 예상치 못한 오류: {e}")
-        return {"error": f"계산 실패: {str(e)}"}
 
 # 서버 실행
 if __name__ == "__main__":
