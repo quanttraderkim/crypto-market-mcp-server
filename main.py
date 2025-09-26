@@ -739,7 +739,8 @@ def get_kimchi_premium(symbols: str = "BTC,ETH,XRP") -> Dict[str, Any]:
         for symbol in valid_symbols:
             try:
                 coingecko_data = get_coingecko_price(symbol)
-                coingecko_prices[symbol] = coingecko_data["price_usd"]
+                if coingecko_data and "price_usd" in coingecko_data:
+                    coingecko_prices[symbol] = coingecko_data["price_usd"]
             except Exception as e:
                 print(f"CoinGecko {symbol} 가격 조회 실패: {e}")
                 continue
